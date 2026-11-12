@@ -485,3 +485,7 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 /Source/Pokerface/Properties/PublishProfiles
+
+# Data sync of the OracleConfigurator: previous and incoming copies of the data folders
+*.before-sync/
+*.sync-incoming/
