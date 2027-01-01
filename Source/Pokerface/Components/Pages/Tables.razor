@@ -76,6 +76,9 @@
 
 @code {
 
+    [CascadingParameter(Name = "ClientKey")]
+    public string ClientKey { get; set; } = string.Empty;
+
     private PlayerInput? msgPlayerName;
     private MessageBox? msgBox;
 
@@ -146,15 +149,15 @@
             return;
         }
 
-        int? playerId = await sessionService.JoinGameSessionAsync(table, userName.Trim());
+        var result = await sessionService.JoinGameSessionAsync(table.Id, userName, ClientKey);
 
-        if (playerId == null)
+        if (result.Error != null)
         {
-            await msgBox.ShowAsync("Beitritt nicht möglich", "Spielername bereits vorhanden!");
+            await msgBox.ShowAsync("Beitritt nicht möglich", result.Error);
             return;
         }
 
-        nav.NavigateTo($"{nav.BaseUri}joingametable/{table.Id}_{playerId}");
+        nav.NavigateTo($"{nav.BaseUri}joingametable/{table.Id}_{result.PlayerId}");
     }
 
 

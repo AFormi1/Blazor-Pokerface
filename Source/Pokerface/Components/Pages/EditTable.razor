@@ -15,10 +15,7 @@
 
         @if (tableModel != null)
         {
-            <EditForm Enhance="true"
-                      Model="tableModel"
-                      FormName="SubmitTableForm"
-                      OnValidSubmit="OnSubmit">
+            <EditForm Model="tableModel" OnValidSubmit="OnSubmit">
 
                 <DataAnnotationsValidator />
 
@@ -26,9 +23,7 @@
                 <div class="form-row">
                     <label class="form-label text-white">Id</label>
                     <div class="form-field">
-                        <InputNumber @bind-Value="tableModel.Id"
-                                     class="form-control"
-                                     readonly />
+                        <input value="@tableModel.Id" class="form-control" readonly />
                     </div>
                 </div>
 
@@ -37,7 +32,7 @@
                 <div class="form-row">
                     <label class="form-label text-white">Name</label>
                     <div class="form-field">
-                        <InputText @bind-Value="tableModel.Name" class="form-control" />
+                        <InputText @bind-Value="tableModel.Name" class="form-control" maxlength="@TableModel.MaxNameLength" />
 
                         <ValidationMessage For="() => tableModel.Name" />
                         @if (!nameIsUnique)
@@ -89,10 +84,27 @@
                     </div>   
                 </div>   
                 <br />
+                @if (!isNew)
+                {
+                    <div class="form-row">
+                        <label class="form-label text-white">Passwort zum Bearbeiten</label>
+                        <div class="form-field">
+                            <InputText @bind-Value="password" type="password" class="form-control" autocomplete="current-password" />
+                        </div>
+                    </div>
+                    <br />
+                }
+                @if (error != null)
+                {
+                    <div class="text-danger">@error</div>
+                }
                 <div class="button-row">
                     <button class="btn btn-primary" type="submit">Speichern</button>
-                    <button class="btn btn-warning" @onclick="DeleteTable">Löschen</button>
-                    <button class="btn btn-primary" @onclick="Close">Close</button>
+                    @if (!isNew)
+                    {
+                        <button class="btn btn-warning" type="button" @onclick="DeleteTable">Löschen</button>
+                    }
+                    <button class="btn btn-primary" type="button" @onclick="Close">Close</button>
                 </div>
 
             </EditForm>
@@ -109,19 +121,24 @@
     [Parameter]
     public int Id { get; set; }
 
-    [SupplyParameterFromForm(FormName = "SubmitTableForm")]
-    private TableModel? tableModel { get; set; }
+    [CascadingParameter(Name = "ClientKey")]
+    public string ClientKey { get; set; } = string.Empty;
+
+    private TableModel? tableModel;
+    private string? password;
+    private bool isNew;
+    private string? error;
 
     private bool nameIsUnique = true;
 
     protected override async Task OnInitializedAsync()
     {
+        tableModel = await TableService.GetTableByIdAsync(Id);
+
         if (tableModel == null)
         {
-            tableModel = await TableService.GetTableByIdAsync(Id);
-
-            if (tableModel == null)
-                tableModel = await TableService.CreateNewTableAsync();
+            isNew = true;
+            tableModel = await TableService.CreateNewTableAsync();
         }
     }
 
@@ -149,8 +166,10 @@
             );        
         }
 
-        await TableService.SaveTableAsync(tableModel);
-        nav.NavigateTo(nav.BaseUri + "tables");
+        error = await TableService.SaveTableAsync(tableModel, isNew, password, ClientKey);
+
+        if (error == null)
+            nav.NavigateTo(nav.BaseUri + "tables");
     }
 
     private async Task DeleteTable()
@@ -162,8 +181,10 @@
         if (!confirmed)
             return;
 
-        await TableService.DeleteTableAsync(tableModel);
-        nav.NavigateTo(nav.BaseUri + "tables");
+        error = await TableService.DeleteTableAsync(tableModel, password, ClientKey);
+
+        if (error == null)
+            nav.NavigateTo(nav.BaseUri + "tables");
     }
 
     private async Task Close()

@@ -1,9 +1,7 @@
-﻿@page "/joingametable/{SessionId:int}_{PlayerID:int}"
+﻿@page "/joingametable/{SessionId:int}_{PlayerID:guid}"
 
 @inject NavigationManager nav
 @inject GameSessionService SessionService
-@inject HttpClient Http
-@inject IJSRuntime JS
 @implements IDisposable
 
 <PageTitle>Game Table</PageTitle>
@@ -156,7 +154,7 @@
 
 @code {
     [Parameter] public int SessionId { get; set; }
-    [Parameter] public int PlayerID { get; set; }
+    [Parameter] public Guid PlayerID { get; set; }
 
     private MessageBox? msgBox;
 
@@ -187,30 +185,37 @@
     private int maxAmount;
     private decimal step;
 
-    private bool _initialized;
+    private bool _isConnected;
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
+    // Not called while prerendering, so only open browser pages count as connected
+    protected override void OnAfterRender(bool firstRender)
     {
-        if (!_initialized)
-        {
-            _initialized = true;
+        if (!firstRender || Me == null)
+            return;
 
-            nav.LocationChanged += OnLocationChanged;
-
-            await JS.InvokeVoidAsync("beforeCloseHandler.subscribe", SessionId, PlayerID);
-        }
+        _isConnected = true;
+        SessionService.RegisterConnection(Me);
+        nav.LocationChanged += OnLocationChanged;
     }
 
     private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
-    {       
-        // Call your controller
-        var request = new ExitSessionRequest(SessionId, PlayerID);
-        _ = Task.Run(async () => await Http.PostAsJsonAsync("/api/session/exit", request));
+    {
+        if (Session != null && Me != null)
+            await SessionService.RemovePlayerFromSessionAsync(Session, Me);
     }
 
     public void Dispose()
     {
         nav.LocationChanged -= OnLocationChanged;
+
+        if (Session != null)
+        {
+            Session.OnSessionChanged -= Session_OnSessionChanged;
+            Session.OnPlayerLost -= Session_OnPlayerLost;
+        }
+
+        if (_isConnected)
+            SessionService.RegisterDisconnect(Me!);
     }
 
 
@@ -384,7 +389,7 @@
         if (Session?.CurrentGame == null || Me == null) return;
 
         ClearAllCards();
-        await Session.StartGame();
+        await SessionService.StartGameAsync(Session);
 
         PlayersByChair = Enumerable.Range(1, 8)
         .ToDictionary(chair => chair,
@@ -404,12 +409,12 @@
         nav.NavigateTo(nav.BaseUri + "tables");
     }
 
-    private void CommitAction(ActionOption option)
+    private async Task CommitAction(ActionOption option)
     {
         if (Session == null || Me == null || !Me.IsNext) return;
 
         option.SelectedAmount = SelectedAmount;
-        Me.TakeAction(option);
+        await SessionService.CommitActionAsync(Session, Me, option);
     }
 
 

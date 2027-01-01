@@ -1,14 +1,31 @@
 ﻿using Pokerface.Models;
 using Pokerface.Services.DB;
+using System.Threading.RateLimiting;
 
 namespace Pokerface.Services
 {
     public class TableService
     {
+        public const int MaxTables = 50;
+        public const int MaxChangesPerClient = 10;
+
         private readonly DbTableService _tableService;
-        public TableService(DbTableService tableService)
+        private readonly GameSessionService _sessions;
+        private readonly TablePasswordService _passwords;
+        private readonly SemaphoreSlim _saveGate = new(1, 1);
+
+        private readonly PartitionedRateLimiter<string> _changeLimiter = PartitionedRateLimiter.Create<string, string>(
+            clientKey => RateLimitPartition.GetFixedWindowLimiter(clientKey, _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = MaxChangesPerClient,
+                Window = TimeSpan.FromMinutes(10)
+            }));
+
+        public TableService(DbTableService tableService, GameSessionService sessions, TablePasswordService passwords)
         {
             _tableService = tableService;
+            _sessions = sessions;
+            _passwords = passwords;
         }
 
         public async Task<List<TableModel>> GetTablesAsync()
@@ -26,14 +43,58 @@ namespace Pokerface.Services
             return await _tableService.GetItemByIdAsync(id);
         }
 
-        public async Task<bool> SaveTableAsync(TableModel model)
+        // Returns the reason for the user when the table cannot be saved
+        public async Task<string?> SaveTableAsync(TableModel model, bool isNew, string? password, string clientKey)
         {
-           return await _tableService.SaveItemAsync(model) > 0;
+            await _saveGate.WaitAsync();
+
+            try
+            {
+                if (GetChangeError(model.Id, isNew, password, clientKey) is { } error)
+                    return error;
+
+                if (isNew)
+                {
+                    if (await _tableService.GetCountAsync() >= MaxTables)
+                        return $"Es gibt bereits {MaxTables} Tische. Bitte zuerst einen löschen.";
+
+                    // Somebody else may have used the id since the page was opened
+                    model.Id = await GetNextTableIdAsync();
+                }
+                else if (await _tableService.GetItemByIdAsync(model.Id) == null)
+                {
+                    return "Der Tisch existiert nicht mehr.";
+                }
+
+                await _tableService.SaveItemAsync(model);
+                return null;
+            }
+            finally
+            {
+                _saveGate.Release();
+            }
         }
 
-        public async Task<bool> DeleteTableAsync(TableModel model)
+        // Returns the reason for the user when the table cannot be deleted
+        public async Task<string?> DeleteTableAsync(TableModel model, string? password, string clientKey)
         {
-            return await _tableService.DeleteItemAsync(model) > 0;
+            if (GetChangeError(model.Id, false, password, clientKey) is { } error)
+                return error;
+
+            await _tableService.DeleteItemAsync(model);
+            return null;
+        }
+
+        private string? GetChangeError(int tableId, bool isNew, string? password, string clientKey)
+        {
+            if (!isNew && _passwords.GetError(password, clientKey) is { } passwordError)
+                return passwordError;
+
+            if (!isNew && _sessions.IsTableInUse(tableId))
+                return "An diesem Tisch wird gerade gespielt.";
+
+            using var lease = _changeLimiter.AttemptAcquire(clientKey);
+            return lease.IsAcquired ? null : "Zu viele Änderungen. Bitte 10 Minuten warten.";
         }
 
         public async Task<bool> IsTableNameUniqueAsync(int id, string desiredName)

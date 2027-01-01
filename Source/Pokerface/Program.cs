@@ -1,9 +1,8 @@
-using Microsoft.AspNetCore.Components;
-using Pokerface.Components;
+using Microsoft.AspNetCore.HttpOverrides;
+using Pokerface.Extensions;
 using Pokerface.Pages;
 using Pokerface.Services;
 using Pokerface.Services.DB;
-using System.Net.Http;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -14,19 +13,12 @@ builder.Configuration.AddCommandLine(args);
 var dbPath = builder.Configuration["DB_PATH"] ?? throw new InvalidOperationException("DB_PATH is missing");
 
 // Services
-builder.Services.AddScoped(sp =>
-{
-    var nav = sp.GetRequiredService<NavigationManager>();
-    return new HttpClient { BaseAddress = new Uri(nav.BaseUri) };
-});
-
 builder.Services.AddHttpContextAccessor();
-
-builder.Services.AddControllers();
+builder.Services.AddClientRateLimits();
 
 // Add Razor Components (Blazor Server)
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+    .AddInteractiveServerComponents(options => options.DisconnectedCircuitMaxRetained = 50);
 
 // Database service
 builder.Services.AddSingleton(sp =>
@@ -37,8 +29,11 @@ builder.Services.AddSingleton(sp =>
 
 // Other services
 builder.Services.AddSingleton<DbTableService>();
+builder.Services.AddSingleton<TablePasswordService>();
 builder.Services.AddSingleton<TableService>();
 builder.Services.AddSingleton<GameSessionService>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHostedService<AbandonedPlayerCleanupService>();
 
 var app = builder.Build();
 
@@ -51,6 +46,12 @@ using (var scope = app.Services.CreateScope())
 }
 
 // Middleware pipeline
+// Behind nginx: without this all visitors would share one address and thus one rate limit
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
+
 // The path base must be stripped first, so static files and the error page resolve under the prefix.
 var pathBase = builder.Configuration["PATH_BASE"];
 if (!string.IsNullOrEmpty(pathBase))
@@ -69,11 +70,10 @@ app.UseHttpsRedirection();
 app.UseStaticFiles();
 
 app.UseRouting();
+app.UseRateLimiter();
 app.UseAntiforgery();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
-
-app.MapControllers();
 
 app.Run();

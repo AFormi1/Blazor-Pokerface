@@ -24,19 +24,18 @@ namespace Pokerface.Models
             CurrentGame = selectedTable;
         }
 
-        public PlayerModel? GetPlayerById(int player)
+        public PlayerModel? GetPlayerById(Guid player)
         {
             return CurrentGame.PlayersPending?.Where(p => p.Id == player).FirstOrDefault();
         }
 
-        public async Task AddPlayer(PlayerModel player)
+        public void AddPlayer(PlayerModel player)
         {
             if (_dbTableService == null || CurrentGame.PlayersPending == null)
                 throw new ArgumentNullException("null objects found in AddPlayer");
 
-            CurrentGame.PlayersPending.Add(player);
-
-            // Update DB will be done by the GameSessionService
+            // A new list: the pages of other players may be reading the old one
+            CurrentGame.PlayersPending = [.. CurrentGame.PlayersPending, player];
 
             OnSessionChanged?.Invoke();
 
@@ -55,9 +54,7 @@ namespace Pokerface.Models
             if (player.IsNext)
                 await OnPlayerActionComitted(player, new PlayerAction { ActionType = EnumPlayerAction.Fold });
 
-            CurrentGame.PlayersPending.Remove(player);
-
-            // Update DB will be done by the GameSessionService
+            CurrentGame.PlayersPending = [.. CurrentGame.PlayersPending.Where(p => p != player)];
 
             // If everyone left, close the session
             if (CurrentGame.PlayersPending.All(p => p.IsSittingOut))
@@ -69,50 +66,14 @@ namespace Pokerface.Models
             OnSessionChanged?.Invoke();
         }
 
-        public async Task LeavePlayerGracefully(PlayerModel player)
-        {
-            if (CurrentGame == null) return;
-
-            if (!HasActiveGame())
-            {
-                // No active game → safe to remove
-                await RemovePlayer(player);
-            }
-            else
-            {
-                // Active game → mark as leaving
-                player.HasFolded = true;
-                player.IsSittingOut = true;
-                player.IsLeaving = true;
-
-                // If it’s their turn, auto-fold immediately
-                if (player.IsNext)
-                {
-                    await OnPlayerActionComitted(player, new PlayerAction { ActionType = EnumPlayerAction.Fold });
-                }
-
-                OnSessionChanged?.Invoke();
-            }
-        }
-
-        private async Task CleanupLeavingPlayers()
-        {
-            if (_dbTableService == null || CurrentGame.PlayersPending == null)
-                return;
-
-            var leavingPlayers = CurrentGame.PlayersPending.Where(p => p.IsLeaving).ToList();
-            foreach (var player in leavingPlayers)
-            {
-                await RemovePlayer(player);
-            }
-        }
-
-
-
-        public async Task StartGame()
+        public void StartGame()
         {
             if (_dbTableService == null || CurrentGame.PlayersPending == null)
                 throw new ArgumentNullException("null objects found");
+
+            // The disabled button alone does not stop a manipulated browser
+            if (CurrentGame.RoundLocked || CurrentGame.PlayersPending.Count < 2)
+                return;
 
             // Reset the deck and community cards
             CardSet = CardDeck.GenerateShuffledDeck();
@@ -196,7 +157,7 @@ namespace Pokerface.Models
                 case EnumPlayerAction.Raise:
                 case EnumPlayerAction.ReRaise:
                     {
-                        int totalBet = Math.Min(action.CurrentBet, player.RemainingStack);
+                        int totalBet = Math.Min(GetAllowedBet(action), player.RemainingStack);
                         player.CurrentBet += totalBet;
                         player.RemainingStack -= totalBet;
                         CurrentGame.CurrentBet = Math.Max(CurrentGame.CurrentBet, player.CurrentBet);
@@ -277,9 +238,9 @@ namespace Pokerface.Models
 
             // --- Check if only one active player remains ---
             var activePlayers = CurrentGame.Players.Where(p => !p.HasFolded && !p.IsSittingOut).ToList();
-            if (activePlayers.Count == 1)
+            if (activePlayers.Count <= 1)
             {
-                // Only one player left: assign full pot and finish the round
+                // Nobody left to act: finish the round, otherwise the turn rotation below never ends
                 await CalculateWinner();
                 return;
             }
@@ -287,6 +248,9 @@ namespace Pokerface.Models
             // --- Check if all remaining active players are all-in ---
             if (activePlayers.All(p => p.AllIn))
             {
+                // The blinds alone can take the whole stack, before the cards are dealt
+                HandOutPlayerCardsIfNeeded();
+
                 // Deal all remaining community cards immediately
                 switch (CurrentGame.CurrentRound)
                 {
@@ -337,6 +301,13 @@ namespace Pokerface.Models
             OnSessionChanged?.Invoke();
         }
 
+
+        // The amount comes from the browser; a negative one would create money
+        private int GetAllowedBet(PlayerAction action)
+        {
+            int minimum = AvailableActions?.FirstOrDefault(a => a.ActionType == action.ActionType)?.RequiredAmount ?? 0;
+            return Math.Clamp(action.CurrentBet, minimum, Math.Max(minimum, CurrentGame.MaxBet));
+        }
 
         public void UpdateAvailableActions(PlayerModel player)
         {
@@ -512,7 +483,7 @@ namespace Pokerface.Models
         }
 
 
-        private async Task UpdateLooserAndSession()
+        private void UpdateLooserAndSession()
         {
             if (CurrentGame == null || CurrentGame.Players == null)
                 return;
@@ -545,9 +516,6 @@ namespace Pokerface.Models
 
             // Execute all tasks in parallel, but do not await them
             _ = Task.WhenAll(lostTasks.Select(f => f()));
-
-            // --- Here: remove players who requested to leave ---
-            await CleanupLeavingPlayers();
 
             // Notify UI
             OnSessionChanged?.Invoke();
@@ -622,7 +590,7 @@ namespace Pokerface.Models
                 CurrentGame.RoundFinished = true;
                 AvailableActions.Clear();
 
-                await UpdateLooserAndSession();
+                UpdateLooserAndSession();
                 return;
             }
 
@@ -646,7 +614,7 @@ namespace Pokerface.Models
                 CurrentGame.RoundFinished = true;
                 AvailableActions.Clear();
 
-                await UpdateLooserAndSession();
+                UpdateLooserAndSession();
                 return;
             }
 
@@ -725,7 +693,7 @@ namespace Pokerface.Models
             CurrentGame.RoundFinished = true;
             AvailableActions.Clear();
 
-            await UpdateLooserAndSession();
+            UpdateLooserAndSession();
         }
 
 
@@ -756,22 +724,9 @@ namespace Pokerface.Models
         }
 
 
-        public bool HasActiveGame()
-        {
-            if (CurrentGame == null || CurrentGame.PlayersPending == null || CurrentGame.Players == null)
-                return false;
-
-            if (!CurrentGame.Players.Any())
-                return false;
-
-            // At least one player still active
-            return CurrentGame.PlayersPending.Any(p => !p.HasFolded && !p.IsSittingOut)
-                   && !CurrentGame.RoundFinished;
-        }
-
         public async ValueTask DisposeAsync()
         {
-            CurrentGame.PlayersPending = null;
+            CurrentGame.PlayersPending = [];
             CardSet = null;
             CommunityCards = null;
             AvailableActions = null;

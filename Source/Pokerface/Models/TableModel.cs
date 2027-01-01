@@ -6,27 +6,34 @@ namespace Pokerface.Models
 {
     public class TableModel
     {
+        public const int MaxNameLength = 40;
+
+        // Higher amounts make no sense and could overflow the pot
+        private const int MaxAmount = 1_000_000;
+        private const string AmountError = "Muss zwischen {1} und {2} liegen";
+
         #region DB Properties
 
         [PrimaryKey, Unique]
         public int Id { get; set; }
 
         [Required(ErrorMessage = "Name darf nicht leer oder bereits verwendet sein")]
+        [StringLength(MaxNameLength, ErrorMessage = "Name darf höchstens {1} Zeichen lang sein")]
         public string Name { get; set; } = string.Empty;
 
-        [Range(0, int.MaxValue, ErrorMessage = "Muss >= 0 sein")]
+        [Range(0, MaxAmount, ErrorMessage = AmountError)]
         public int Ante { get; set; } = 5;
 
-        [Range(0, int.MaxValue, ErrorMessage = "Muss >= 0 sein")]
+        [Range(0, MaxAmount, ErrorMessage = AmountError)]
         public int SmallBlind { get; set; } = 5;
 
-        [Range(0, int.MaxValue, ErrorMessage = "Muss >= 0 sein")]
+        [Range(0, MaxAmount, ErrorMessage = AmountError)]
         public int BigBlind { get; set; } = 10;
 
-        [Range(0, int.MaxValue, ErrorMessage = "Muss >= 0 sein")]
+        [Range(0, MaxAmount, ErrorMessage = AmountError)]
         public int MinBet { get; set; } = 5;
 
-        [Range(0, int.MaxValue, ErrorMessage = "Muss >= 0 sein")]
+        [Range(0, MaxAmount, ErrorMessage = AmountError)]
         public int MaxBet { get; set; } = 10000;
 
 

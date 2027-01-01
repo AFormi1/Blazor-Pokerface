@@ -6,7 +6,7 @@
         <div class="msgbox-container">
             <div class="msgbox-header">@_title</div>
             <div class="msgbox-body">
-                <input class="form-control" @bind="PlayerName" placeholder="Player" />
+                <input class="form-control" @bind="PlayerName" placeholder="Player" maxlength="@GameSessionService.MaxPlayerNameLength" />
             </div>
             <div class="msgbox-footer">
                 <button class="btn btn-secondary" @onclick="Cancel">Cancel</button>

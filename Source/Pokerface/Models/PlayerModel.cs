@@ -6,7 +6,8 @@ namespace Pokerface.Models
 {
     public class PlayerModel
     {    
-        public int Id { get; set; }
+        // The address of the game page contains the id and shows the cards, so nobody may guess it
+        public Guid Id { get; } = Guid.NewGuid();
         public int Chair { get; set; }
         public string Name { get; set; } = string.Empty;
         public int RemainingStack { get; set; } = 100;
@@ -14,7 +15,6 @@ namespace Pokerface.Models
         public int CurrentBet { get; set; }
         public bool HasFolded { get; set; }
         public bool IsSittingOut { get; set; }
-        public bool IsLeaving { get; set; }
         public bool HasPostedAnte { get; set; }
         public bool HasPostedSmallBlind { get; set; }
         public bool HasPostedBigBlind { get; set; }
@@ -24,6 +24,10 @@ namespace Pokerface.Models
         public Card? Card1 { get; set; }
         public Card? Card2 { get; set; }
 
+        public string ClientKey { get; init; } = string.Empty;
+        public int Connections { get; set; }
+        public DateTimeOffset? DisconnectedAt { get; set; }
+
         public delegate Task PlayerActionEventHandler(PlayerModel player, PlayerAction action);
 
         public event PlayerActionEventHandler? PlayerInput;
@@ -31,11 +35,6 @@ namespace Pokerface.Models
 
         public PlayerModel(int chair, string name)
         {
-            Id = Guid.NewGuid().GetHashCode();
-
-            if (Id < 0)
-                Id *= -1;
-
             Chair = chair;
             Name = name;
         }
@@ -47,7 +46,7 @@ namespace Pokerface.Models
             Result = winnerHand;
         }
 
-        public void TakeAction(ActionOption option)
+        public Task TakeActionAsync(ActionOption option)
         {
             // Determine the amount to commit for this action
             int amountToCommit = option.RequiredAmount > 0 ? option.SelectedAmount : 0;
@@ -58,7 +57,7 @@ namespace Pokerface.Models
                 CurrentBet = amountToCommit
             };
 
-            PlayerInput?.Invoke(this, action);
+            return PlayerInput?.Invoke(this, action) ?? Task.CompletedTask;
         }
 
         public void ResetRoundSettings()
